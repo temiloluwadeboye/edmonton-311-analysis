@@ -1,8 +1,8 @@
 {
-  "refreshed_on": "2026-12-01",
+  "refreshed_on": "2026-12-08",
   "row_counts": {
-    "monthly_counts": 3826,
-    "ward_times": 464533,
+    "monthly_counts": 3850,
+    "ward_times": 466549,
     "neighbourhoods": 399,
     "channel_times": 59
   }
