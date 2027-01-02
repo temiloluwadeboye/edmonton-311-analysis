@@ -1,0 +1,78 @@
+# Streamlit Community Cloud puts an app to sleep after 12 hours without visitors.
+# This job opens each portfolio app, clicks the wake-up button if it is asleep,
+# and checks that the real app loads. A red run means that app needs a look.
+
+name: Keep demo apps awake
+
+on:
+  schedule:
+    # Every 3 hours. GitHub often starts scheduled jobs late, so this leaves
+    # plenty of room before the 12-hour limit.
+    - cron: "23 */3 * * *"
+  workflow_dispatch:   # adds a "Run workflow" button on the Actions tab
+
+permissions: {}        # only visits public pages, so it needs no access to the repo
+
+concurrency:
+  group: keep-apps-awake
+
+jobs:
+  wake:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false   # one broken app must not stop the others
+      matrix:
+        # To add an app, add its name and some text its finished page shows.
+        include:
+          - app: edmonton-311
+            expect: Edmonton 311
+          - app: sabi-ball
+            expect: Sabi Ball
+          - app: drug-review-sentiment
+            expect: drug review
+
+    steps:
+      - name: Install Playwright (uses the Chrome already on the runner)
+        run: pip install --quiet playwright
+
+      - name: Open the app and wake it if needed
+        env:
+          APP: ${{ matrix.app }}
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          cat > wake.py <<'PY'
+          import os, re, sys, time
+          from playwright.sync_api import Error, sync_playwright
+
+          url = f"https://{os.environ['APP']}.streamlit.app"
+          expect = os.environ["EXPECT"].lower()
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(channel="chrome")
+              page = browser.new_page()
+              page.goto(url, timeout=60_000, wait_until="domcontentloaded")
+              start, clicked = time.time(), False
+              while time.time() - start < 300:
+                  try:
+                      wake = page.get_by_role("button", name=re.compile("get this app back up", re.I))
+                      if not clicked and wake.is_visible():
+                          wake.click()
+                          clicked = True
+                      app = next((f for f in page.frames if "/~/+/" in f.url), None)
+                      if app:
+                          if app.locator('[data-testid="stException"]').count():
+                              sys.exit(f"{url} opened but shows an error")
+                          busy = app.locator('[data-testid="stStatusWidget"]').count()
+                          text = app.locator("body").inner_text(timeout=3000).lower()
+                          if expect in text and not busy:
+                              page.wait_for_timeout(5000)  # stay long enough to count as a visit
+                              print(f"{url} {'was asleep and is now up' if clicked else 'was already awake'}")
+                              sys.exit(0)
+                  except Error:
+                      pass  # the page reloads while the app wakes up; try again
+                  page.wait_for_timeout(2000)
+              sys.exit(f"{url} did not load within 5 minutes")
+          PY
+          python wake.py
